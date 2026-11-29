@@ -55,7 +55,6 @@ from __future__ import annotations
 
 import cmath
 import functools
-from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Self
 
 import numpy as np
@@ -65,15 +64,16 @@ from tensorwaves.function.sympy import create_function
 
 from aman_examples.ampgen import covariant as cov
 from aman_examples.ampgen import lineshapes as ls
-from aman_examples.ampgen.model import AmpGenModel
+from aman_examples.ampgen.staged import Blocks, StagedModel
 from aman_examples.phasespace import PairPhaseSpaceGenerator
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable
 
     from sympy.printing.latex import LatexPrinter
     from sympy.printing.numpy import NumPyPrinter
-    from tensorwaves.interface import DataSample
+
+    from aman_examples.ampgen.model import AmpGenModel
 
 FINAL_STATE = ["pi+", "pi-", "pi+", "pi-"]
 M_D0 = 1.86484
@@ -806,141 +806,11 @@ def _running_propagator(s, name):
 
 
 # --- D0 amplitudes, evaluated in two stages as in AmpGen
-@dataclass(frozen=True)
-class FourPionModel(AmpGenModel):
-    """An :class:`.AmpGenModel` whose chains are written in per-event building blocks.
-
-    ``building_blocks`` maps each block symbol (a lineshape of a pion pair or triplet, a
-    K-matrix term, or a spin factor with its barrier factors) to its expression in the
-    four-momenta; ``chains`` are short expressions of these blocks. Evaluate them on
-    :meth:`data`, the building blocks of a sample of four-momenta: each block is
-    lambdified separately and computed once per event, which is much faster to compile
-    than the chains written in the four-momenta (:meth:`expanded_chains`).
-    """
-
-    stages: tuple[dict[sp.Symbol, sp.Expr], ...] = field(default=(), repr=False)
-
-    @property
-    def building_blocks(self) -> dict[sp.Symbol, sp.Expr]:
-        """All building blocks, each in terms of the four-momenta and earlier blocks."""
-        return {s: e for stage in self.stages for s, e in stage.items()}
-
-    @functools.cached_property
-    def transformers(self) -> tuple[_StageTransformer, ...]:
-        """One data transformer (NumPy) per stage of building blocks."""
-        return tuple(_StageTransformer(stage) for stage in self.stages)
-
-    def data(self, sample: DataSample) -> dict[str, Any]:
-        """The building blocks of a sample of four-momenta ``p<i>_x``, ..., ``p<i>_E``."""
-        data = dict(sample)
-        for transformer in self.transformers:
-            data.update(transformer(data))
-        return data
-
-    def function(self, expression: sp.Expr, backend: str = "jax") -> Callable:
-        """``expression`` (e.g. :attr:`intensity`) as a function of four-momenta."""
-        values = {
-            s: v
-            for s, v in self.parameter_defaults.items()
-            if s in expression.free_symbols
-        }
-        function = create_function(expression.xreplace(values).doit(), backend=backend)
-        return _ComposedFunction(self, function)
-
-    def expanded_chains(self, names: Sequence[str] | None = None) -> dict[str, sp.Expr]:
-        """The chains (all, or ``names``) written in the four-momenta (slow to lambdify)."""
-        chains = {n: self.chains[n] for n in (self.chains if names is None else names)}
-        for stage in reversed(self.stages):
-            chains = {n: e.xreplace(stage) for n, e in chains.items()}
-        return chains
+FourPionModel = StagedModel  # the model of formulate_model
 
 
-class _StageTransformer:
-    """All building blocks of a stage, lambdified as one NumPy function (with CSE)."""
-
-    def __init__(self, blocks: dict[sp.Symbol, sp.Expr]) -> None:
-        expressions = [e.doit() for e in blocks.values()]
-        self.inputs = sorted(
-            set().union(*(e.free_symbols for e in expressions)), key=str
-        )
-        self.outputs = [s.name for s in blocks]
-        self.function = sp.lambdify(self.inputs, expressions, modules="numpy", cse=True)
-
-    def __call__(self, data: DataSample) -> dict[str, Any]:
-        # NumPy evaluates both branches of the Piecewise square roots of complex_sqrt
-        with np.errstate(invalid="ignore", divide="ignore"):
-            values = self.function(*(data[s.name] for s in self.inputs))
-        return dict(zip(self.outputs, values, strict=True))
-
-
-class _ComposedFunction:
-    """A TensorWaves-like function of four-momenta: building blocks, then ``function``."""
-
-    def __init__(self, model: FourPionModel, function: Callable) -> None:
-        self.model, self.function = model, function
-
-    def __call__(self, data: DataSample) -> Any:
-        return self.function(self.model.data(data))
-
-
-class _Blocks:
-    """Building blocks, created once per name."""
-
-    def __init__(self, p: list[list[sp.Symbol]]) -> None:
-        self.p = p
-        self.stage: dict[sp.Symbol, int] = {}
-        self.blocks: dict[sp.Symbol, sp.Expr] = {}
-
-    def _register(self, symbol: sp.Symbol, expr: sp.Expr) -> None:
-        if symbol not in self.blocks:
-            depends = [
-                self.stage[x] for x in sp.sympify(expr).free_symbols if x in self.stage
-            ]
-            self.stage[symbol] = 1 + max(depends, default=-1)
-            self.blocks[symbol] = expr
-
-    def stages(self) -> tuple[dict[sp.Symbol, sp.Expr], ...]:
-        n = 1 + max(self.stage.values())
-        return tuple(
-            {s: e for s, e in self.blocks.items() if self.stage[s] == k}
-            for k in range(n)
-        )
-
-    def get(
-        self, name: str, make: Callable[[], sp.Expr], *, real: bool = False
-    ) -> sp.Symbol:
-        symbol = sp.Symbol(name, real=True) if real else sp.Symbol(name)
-        if symbol not in self.blocks:
-            self._register(symbol, make())
-        return symbol
-
-    def vector(self, name: str, make: Callable[[], list]) -> list[sp.Symbol]:
-        """A four-vector (upper index) as four real columns."""
-        symbols = [sp.Symbol(f"{name}_{c}", real=True) for c in "xyzE"]
-        if symbols[0] not in self.blocks:
-            for symbol, expr in zip(symbols, make(), strict=True):
-                self._register(symbol, expr)
-        return symbols
-
-    def tensor(self, name: str, make: Callable[[], list]) -> list[list[sp.Symbol]]:
-        """A rank-2 tensor (upper indices) as 16 real columns."""
-        symbols = [
-            [sp.Symbol(f"{name}_{a}{b}", real=True) for b in "xyzE"] for a in "xyzE"
-        ]
-        if symbols[0][0] not in self.blocks:
-            for row_s, row_e in zip(symbols, make(), strict=True):
-                for symbol, expr in zip(row_s, row_e, strict=True):
-                    self._register(symbol, expr)
-        return symbols
-
-    def momentum(self, indices) -> list[sp.Expr]:
-        """The summed four-momentum of the pions ``indices``, as symbols of a column."""
-        if len(indices) == 1:
-            return self.p[indices[0]]
-        key = "".join(str(i) for i in sorted(indices))
-        return self.vector(
-            f"p{key}", lambda: [sum(self.p[i][k] for i in indices) for k in range(4)]
-        )
+class _Blocks(Blocks):
+    """Building blocks of the pion pairs and triplets."""
 
     # pion pairs (pi+ i, pi- j)
     def rho(self, i: int, j: int, name: str = "rho(770)") -> sp.Symbol:

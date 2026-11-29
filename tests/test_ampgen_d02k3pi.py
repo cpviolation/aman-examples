@@ -16,7 +16,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from tensorwaves.data.rng import NumpyUniformRNG
-from tensorwaves.function.sympy import create_parametrized_function
+from tensorwaves.function.sympy import create_function, create_parametrized_function
 
 from aman_examples import d02k3pi
 from aman_examples.ampgen.options import read_options
@@ -75,12 +75,23 @@ def test_chain_amplitude(models, key, name):
 
 
 @pytest.mark.parametrize("key", ["cf", "dcs"])
+def test_staged_chains(models, key):
+    """The chains in per-event building blocks agree with AmpGen."""
+    model, ref = models[key], REF[key]
+    staged = model.staged()
+    blocks = staged.data(model.data_from_momenta(ref["events"]))
+    for name in ref["names"]:
+        values = create_function(staged.chains[str(name)], backend="numpy")(blocks)
+        reference = ref["amplitudes"][list(ref["names"]).index(name)]
+        assert np.max(np.abs(values - reference)) < 1e-4 * rms(reference), name
+
+
+@pytest.mark.parametrize("key", ["cf", "dcs"])
 def test_identical_pions(models, key):
     """The amplitude is symmetric under the exchange of the two identical pions."""
     model = models[key]
-    function = create_parametrized_function(
-        model.amplitude.doit(), model.parameter_defaults, "jax"
-    )
+    staged = model.staged()
+    function = staged.function(staged.amplitude, backend="numpy")
     events = REF[key]["events"][:200]
     swapped = events[:, [0, 1, 2, 3, 8, 9, 10, 11, 4, 5, 6, 7, 12, 13, 14, 15]]
     a = np.asarray(function(model.data_from_momenta(events)))
