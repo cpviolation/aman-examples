@@ -44,6 +44,8 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from pathlib import Path
 
+    from aman_examples.ampgen.staged import StagedModel
+
 STABLE_THRESHOLD = 1e-6  # GeV, AmpGen Particle::StableThreshold (1 keV)
 SPIN_LETTER = {0: "S", 2: "V", 4: "T"}
 ORBITALS = ("S", "P", "D", "F")
@@ -218,13 +220,24 @@ class Particle:
         momentum = self.momentum(p)
         return cov.dot(momentum, momentum)
 
-    def lineshape(self, p: list[cov.Vector], symbols: Symbols) -> sp.Expr:  # ruff: ignore[too-many-locals]
+    def lineshape(self, p: list[cov.Vector], symbols: Symbols) -> sp.Expr:
+        """Product of the lineshapes of this particle and of its decay products."""
         if not self.daughters:
             return sp.Integer(1)
         if len(self.daughters) == 1:
             return self.daughters[0].lineshape(p, symbols)
         s = self.mass_squared(p, symbols)
         s1, s2 = (d.mass_squared(p, symbols) for d in self.daughters)
+        return (
+            self.own_lineshape(s, s1, s2, symbols)
+            * self.daughters[0].lineshape(p, symbols)
+            * self.daughters[1].lineshape(p, symbols)
+        )
+
+    def own_lineshape(  # ruff: ignore[too-many-locals]
+        self, s: sp.Expr, s1: sp.Expr, s2: sp.Expr, symbols: Symbols
+    ) -> sp.Expr:
+        """The lineshape of this two-body decay at :math:`s`, with daughters at :math:`s_1, s_2`."""
         name, _, modifier = self.lineshape_name.partition(".")
         mass, width, radius = (
             symbols.particle(self.name, k) for k in ("mass", "width", "radius")
@@ -285,11 +298,7 @@ class Particle:
         else:
             msg = f"Lineshape '{self.lineshape_name}' of {self.name} is not implemented"
             raise NotImplementedError(msg)
-        return (
-            own
-            * self.daughters[0].lineshape(p, symbols)
-            * self.daughters[1].lineshape(p, symbols)
-        )
+        return own
 
     def kmatrix_parameters(self, symbols: Symbols) -> dict[str, Any]:
         """Parameters of AmpGen's ``kMatrix`` lineshape for this (pseudo-)particle."""
@@ -405,6 +414,12 @@ class AmpGenModel:
                     raise ValueError(msg)
                 basis[c] += derivative.xreplace(fixed) * expression
         return basis, constant
+
+    def staged(self) -> StagedModel:
+        """The model evaluated in stages of per-event building blocks (:mod:`.staged`)."""
+        from aman_examples.ampgen.staged import stage_model  # ruff: ignore[import-outside-top-level]
+
+        return stage_model(self)
 
     def data_from_momenta(self, momenta: Any) -> dict[str, Any]:
         """Data sample from an array of shape ``(N, 4 n)``: (x, y, z, E) of each particle."""

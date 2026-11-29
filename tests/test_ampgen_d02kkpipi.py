@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 from tensorwaves.data.rng import NumpyUniformRNG
 from tensorwaves.data.transform import SympyDataTransformer
-from tensorwaves.function.sympy import create_parametrized_function
+from tensorwaves.function.sympy import create_function, create_parametrized_function
 
 from aman_examples import d02kkpipi
 from aman_examples.ampgen.model import coupling_symbol
@@ -42,8 +42,13 @@ def d0_couplings(model):
 
 
 @pytest.fixture(scope="module")
-def linear(model, d0_couplings):
-    return model.linear_amplitude(d0_couplings)
+def staged(model):
+    return model.staged()
+
+
+@pytest.fixture(scope="module")
+def linear(staged, d0_couplings):
+    return staged.linear_amplitude(d0_couplings)
 
 
 def rms(x):
@@ -144,12 +149,22 @@ def test_phase_space(model):
     np.testing.assert_allclose(total[:, 3], model.table["D0"]["mass"], rtol=1e-12)
 
 
-def test_linear_amplitude(model, data, d0_couplings, linear):
+def test_staged_chains(model, staged, data):
+    """The chains in per-event building blocks agree with AmpGen."""
+    blocks = staged.data(data)
+    for name in REF_NAMES:
+        values = create_function(staged.chains[name], backend="numpy")(blocks)
+        reference = REF["amplitudes"][REF_NAMES.index(name)]
+        use = ~near_spline_knot(model.trees[name], REF["events"])
+        assert np.max(np.abs(values - reference)[use]) < 1e-4 * rms(reference), name
+
+
+def test_linear_amplitude(model, staged, data, d0_couplings, linear):
     """The basis amplitudes and couplings give the total amplitude of AmpGen."""
     basis, constant = linear
     expressions = {f"B{k}": e for k, e in enumerate([*basis.values(), constant])}
     transformer = SympyDataTransformer.from_sympy(expressions, backend="jax")
-    columns = transformer(data)
+    columns = transformer(staged.data(data))
     couplings = [model.parameter_defaults[c] for c in d0_couplings] + [1]
     total = sum(
         c * np.asarray(columns[name])
@@ -170,14 +185,12 @@ def test_linear_amplitude_not_linear(model):
 
 
 @pytest.mark.slow
-def test_small_fit(model, d0_couplings, linear):
+def test_small_fit(model, staged, d0_couplings, linear):
     """Toys from the model; fit the 25 D0 couplings, the rhoOmega couplings fixed."""
     from tensorwaves.data import IntensityDistributionGenerator  # ruff: ignore[import-outside-top-level]
     from tensorwaves.optimizer import Minuit2  # ruff: ignore[import-outside-top-level]
 
-    intensity = create_parametrized_function(
-        model.intensity, model.parameter_defaults, "jax"
-    )
+    intensity = staged.function(staged.intensity)
     peaked = d02kkpipi.peaked_phase_space_generator(model)
     rng = NumpyUniformRNG(seed=3)
     data = IntensityDistributionGenerator(
@@ -185,7 +198,7 @@ def test_small_fit(model, d0_couplings, linear):
     ).generate(5000, rng)
     phsp = peaked.generate(200_000, rng)
     phsp["weights"] = 1 / peaked.density_ratio(phsp)
-    estimator = LinearAmplitudeNLL(*linear, data, phsp)
+    estimator = LinearAmplitudeNLL(*linear, staged.data(data), staged.data(phsp))
     initial = {c.name: 1.2 * model.parameter_defaults[c] for c in d0_couplings}
     result = Minuit2().optimize(estimator, initial)
     assert result.minimum_valid

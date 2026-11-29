@@ -13,6 +13,7 @@
 .. automodule:: aman_examples.d02k3pi
 .. automodule:: aman_examples.d024pi
 .. automodule:: aman_examples.ampgen.model
+.. automodule:: aman_examples.ampgen.staged
 .. automodule:: aman_examples.ampgen.covariant
 .. automodule:: aman_examples.ampgen.lineshapes
 .. automodule:: aman_examples.ampgen.options
