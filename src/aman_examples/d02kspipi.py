@@ -139,12 +139,13 @@ class ZemachSpinFactor(sp.Expr):
 
 @dataclass(frozen=True)
 class DalitzModel:
-    r"""A :math:`D^0 \to K^0_S \pi^+ \pi^-` amplitude model.
+    r"""A three-body :math:`D^0` Dalitz-plot amplitude model.
 
     ``components`` holds the amplitude of each component without coupling, ``couplings``
     the coupling of each component (a symbol, or 1), ``parameter_defaults`` the values
-    of all parameters of the expressions and ``variables`` the kinematic variables
-    :math:`s_{ab}` and :math:`s_{bc}`.
+    of all parameters of the expressions, ``variables`` the kinematic variables
+    :math:`s_{ab}` and :math:`s_{bc}` and ``reference`` the component whose coupling is
+    fixed.
     """
 
     components: dict[str, sp.Expr]
@@ -152,6 +153,7 @@ class DalitzModel:
     parameter_defaults: dict[sp.Symbol, complex | float]
     variables: tuple[sp.Symbol, sp.Symbol] = (m2_kspim, m2_kspip)
     masses: dict[str, sp.Symbol] = field(default_factory=dict)
+    reference: str = REFERENCE
 
     @property
     def amplitude(self) -> sp.Expr:
@@ -172,7 +174,7 @@ class DalitzModel:
         return {
             k: c
             for k, c in self.couplings.items()
-            if isinstance(c, sp.Symbol) and k != REFERENCE
+            if isinstance(c, sp.Symbol) and k != self.reference
         }
 
 

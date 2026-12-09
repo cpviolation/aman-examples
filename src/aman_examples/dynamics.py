@@ -1,4 +1,4 @@
-r"""Lineshapes of the BaBar 2008 / Belle 2018 :math:`D^0 \to K^0_S \pi^+ \pi^-` model.
+r"""Lineshapes of the BaBar/Belle :math:`D^0 \to K^0_S h^+ h^-` models.
 
 The expressions reproduce the conventions of the Belle C++ implementation (and of
 :mod:`amplitf.dynamics` in `cpviolation/AmpliTF
@@ -10,7 +10,9 @@ The expressions reproduce the conventions of the Belle C++ implementation (and o
   factors :math:`(q/q_0)^L`;
 - the LASS parametrisation of the :math:`K\pi` S-wave in the form of BaBar 2008;
 - the five-channel :math:`\pi\pi` S-wave K-matrix (Anisovich-Sarantsev) with the
-  P-vector production approximation.
+  P-vector production approximation;
+- the coupled-channel Breit-Wigner of the :math:`a_0(980)` in :math:`D^0 \to K^0_S K^+
+  K^-` (BaBar 2005-2010).
 
 They are defined as :func:`ampform.sympy.unevaluated` expressions, so they render as
 LaTeX and unfold to their definition with :meth:`~sympy.core.basic.Basic.doit`.
@@ -168,6 +170,39 @@ class LASS(sp.Expr):
             * (sp.cos(phi_f) + sp.sin(phi_f) * cot)
             * nonresonant
         )
+
+
+@unevaluated(real=False)
+class CoupledChannelBreitWigner(sp.Expr):
+    r"""Coupled-channel Breit-Wigner of the :math:`a_0(980)` in the BaBar models.
+
+    .. math::
+
+        \frac{g_{K\bar{K}}}{m_0^2 - s - i\left(\rho_{\eta\pi}(s)\, g_{\eta\pi}^2
+        + \rho_{K\bar{K}}(s)\, g_{K\bar{K}}^2\right)},\quad
+        \rho_{ab}(s) = \frac{2 q(\sqrt{s}; m_a, m_b)}{\sqrt{s}}
+
+    (BaBar, PRD 72, 052008). :math:`(m_K, m_{\bar{K}})` are the masses of the decay
+    products, :math:`(m_\eta, m_\pi)` those of the :math:`\eta\pi` channel; both
+    channels are open in :math:`D^0 \to K^0_S K^+ K^-`.
+    """
+
+    s: Any
+    m0: Any
+    g_etapi: Any
+    g_kk: Any
+    m_eta: Any
+    m_pi: Any
+    m_k1: Any
+    m_k2: Any
+    _latex_repr_ = R"\mathcal{{F}}\left({s}; {m0}, {g_etapi}, {g_kk}\right)"
+
+    def evaluate(self) -> sp.Expr:
+        s, m0, g_etapi, g_kk, m_eta, m_pi, m_k1, m_k2 = self.args
+        m = sp.sqrt(s)
+        rho_etapi = 2 * BreakupMomentum(m, m_eta, m_pi) / m
+        rho_kk = 2 * BreakupMomentum(m, m_k1, m_k2) / m
+        return g_kk / (m0**2 - s - sp.I * (rho_etapi * g_etapi**2 + rho_kk * g_kk**2))
 
 
 @unevaluated(real=False)
