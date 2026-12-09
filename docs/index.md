@@ -14,6 +14,7 @@ toy-fit
 mixing
 mixing-cpv
 acceptance
+d02kskk
 d02kkpipi
 d02k3pi
 d024pi

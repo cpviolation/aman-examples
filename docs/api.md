@@ -9,6 +9,7 @@
 .. automodule:: aman_examples.parametric_acceptance
 .. automodule:: aman_examples.binflip
 .. automodule:: aman_examples.estimator
+.. automodule:: aman_examples.d02kskk
 .. automodule:: aman_examples.d02kkpipi
 .. automodule:: aman_examples.d02k3pi
 .. automodule:: aman_examples.d024pi
