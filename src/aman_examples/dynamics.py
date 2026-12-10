@@ -12,7 +12,10 @@ The expressions reproduce the conventions of the Belle C++ implementation (and o
 - the five-channel :math:`\pi\pi` S-wave K-matrix (Anisovich-Sarantsev) with the
   P-vector production approximation;
 - the coupled-channel Breit-Wigner of the :math:`a_0(980)` in :math:`D^0 \to K^0_S K^+
-  K^-` (BaBar 2005-2010).
+  K^-` (BaBar 2005-2010);
+- the lineshapes and spin factors of the LHCb 2016 :math:`D^0 \to K^0_S K^\mp \pi^\pm`
+  models: relativistic Breit-Wigner, Gounaris-Sakurai, and the GLASS and LASS
+  :math:`K\pi` S-waves.
 
 They are defined as :func:`ampform.sympy.unevaluated` expressions, so they render as
 LaTeX and unfold to their definition with :meth:`~sympy.core.basic.Basic.doit`.
@@ -203,6 +206,232 @@ class CoupledChannelBreitWigner(sp.Expr):
         rho_etapi = 2 * BreakupMomentum(m, m_eta, m_pi) / m
         rho_kk = 2 * BreakupMomentum(m, m_k1, m_k2) / m
         return g_kk / (m0**2 - s - sp.I * (rho_etapi * g_etapi**2 + rho_kk * g_kk**2))
+
+
+@unevaluated(real=False)
+class RelativisticBreitWigner(sp.Expr):
+    r"""Relativistic Breit-Wigner :math:`T(s)` of the LHCb :math:`D^0 \to K^0_S K^\mp \pi^\pm` models.
+
+    .. math::
+
+        \frac{1}{m_0^2 - s - i m_0 \Gamma(s)},\quad
+        \Gamma(s) = \Gamma_0 \left(\frac{q}{q_0}\right)^{2L+1} \frac{m_0}{\sqrt{s}}
+        \left[F_L(q, q_0)\right]^2
+
+    with :math:`q` the momentum of :math:`a` in the resonance frame and :math:`q_0` its
+    value at :math:`\sqrt{s} = m_0` (LHCb, PRD 93, 052018, Eqs. 3-4). The
+    Blatt-Weisskopf factors of the amplitude itself are not included.
+    """
+
+    s: Any
+    m0: Any
+    Gamma0: Any
+    ma: Any
+    mb: Any
+    d: Any
+    L: int = 1
+    _latex_repr_ = R"T^\mathrm{{BW}}_{{{L}}}\left({s}; {m0}, {Gamma0}\right)"
+
+    def evaluate(self) -> sp.Expr:
+        s, m0, gamma0, ma, mb, d, L = self.args
+        q = BreakupMomentum(sp.sqrt(s), ma, mb)
+        q0 = BreakupMomentum(m0, ma, mb)
+        ff = BlattWeisskopfRatio(q, q0, d, L)
+        width = gamma0 * (q / q0) ** (2 * L + 1) * m0 / sp.sqrt(s) * ff**2
+        return 1 / (m0**2 - s - sp.I * m0 * width)
+
+
+@unevaluated(real=False)
+class GounarisSakurai(sp.Expr):
+    r"""Gounaris-Sakurai P-wave :math:`T(s)` for :math:`\rho \to K^0_S K^\pm` (LHCb 2016).
+
+    .. math::
+
+        \frac{1 + d(m_0)\, \Gamma_0/m_0}{m_0^2 - s + f(s) - i m_0 \Gamma(s)},
+
+    with :math:`\Gamma(s)` as in :class:`RelativisticBreitWigner` (:math:`L = 1`),
+
+    .. math::
+
+        f(s) &= \Gamma_0 \frac{m_0^2}{q_0^3}\left[q^2 \left(h(s) - h(m_0^2)\right)
+            + q_0^2\, h'(m_0^2) (m_0^2 - s)\right],\quad
+        h(s) = \frac{2q}{\pi\sqrt{s}} \ln\frac{\sqrt{s} + 2q}{2m_K}, \\
+        d(m_0) &= \frac{3 m_K^2}{\pi q_0^2} \ln\frac{m_0 + 2q_0}{2 m_K}
+            + \frac{m_0}{2\pi q_0} - \frac{m_K^2 m_0}{\pi q_0^3},
+
+    :math:`h'` from :math:`h` in the equal-mass limit, :math:`h'(m^2) = h(m^2)\left(
+    \frac{1}{8q^2} - \frac{1}{2m^2}\right) + \frac{1}{2\pi m^2}`, and :math:`m_K` the
+    mean of the daughter masses (LHCb, PRD 93, 052018, Eqs. 7-10).
+    """
+
+    s: Any
+    m0: Any
+    Gamma0: Any
+    ma: Any
+    mb: Any
+    d: Any
+    _latex_repr_ = R"T^\mathrm{{GS}}\left({s}; {m0}, {Gamma0}\right)"
+
+    def evaluate(self) -> sp.Expr:
+        s, m0, gamma0, ma, mb, d = self.args
+        m_k = (ma + mb) / 2
+        m = sp.sqrt(s)
+        q = BreakupMomentum(m, ma, mb)
+        q0 = BreakupMomentum(m0, ma, mb)
+
+        def h(mass: sp.Expr, k: sp.Expr) -> sp.Expr:
+            return 2 * k / (sp.pi * mass) * sp.log((mass + 2 * k) / (2 * m_k))
+
+        dh = h(m0, q0) * (1 / (8 * q0**2) - 1 / (2 * m0**2)) + 1 / (2 * sp.pi * m0**2)
+        f = (
+            gamma0
+            * m0**2
+            / q0**3
+            * (q**2 * (h(m, q) - h(m0, q0)) + q0**2 * dh * (m0**2 - s))
+        )
+        d_m0 = (
+            3 * m_k**2 / (sp.pi * q0**2) * sp.log((m0 + 2 * q0) / (2 * m_k))
+            + m0 / (2 * sp.pi * q0)
+            - m_k**2 * m0 / (sp.pi * q0**3)
+        )
+        ff = BlattWeisskopfRatio(q, q0, d, 1)
+        width = gamma0 * (q / q0) ** 3 * m0 / m * ff**2
+        return (1 + d_m0 * gamma0 / m0) / (m0**2 - s + f - sp.I * m0 * width)
+
+
+def _kpi_swave_phases(  # ruff: ignore[too-many-positional-arguments]
+    s: sp.Expr, m0: sp.Expr, gamma0: sp.Expr, ma: sp.Expr, mb: sp.Expr, a: Any, r: Any
+) -> tuple[sp.Expr, sp.Expr, sp.Expr]:
+    m = sp.sqrt(s)
+    q = BreakupMomentum(m, ma, mb)
+    q0 = BreakupMomentum(m0, ma, mb)
+    width = gamma0 * q / q0 * m0 / m
+    delta_f = sp.atan2(2 * a * q, 2 + a * r * q**2)
+    delta_s = sp.atan2(m0 * width, m0**2 - s)
+    return delta_f, delta_s, q
+
+
+@unevaluated(real=False)
+class GLASS(sp.Expr):
+    r"""Generalised LASS :math:`K\pi` S-wave of LHCb, PRD 93, 052018 (Eq. 13).
+
+    .. math::
+
+        \left[F \sin(\delta_F + \phi_F) e^{i(\delta_F + \phi_F)}
+        + \sin\delta_S\, e^{i(\delta_S + \phi_S)} e^{2i(\delta_F + \phi_F)}\right]
+        \frac{\sqrt{s}}{q},\quad
+        \tan\delta_F = \frac{2aq}{2 + arq^2},\quad
+        \tan\delta_S = \frac{m_0 \Gamma(s)}{m_0^2 - s},
+
+    with :math:`\Gamma(s) = \Gamma_0 \frac{q}{q_0} \frac{m_0}{\sqrt{s}}`.
+    """
+
+    s: Any
+    m0: Any
+    Gamma0: Any
+    ma: Any
+    mb: Any
+    a: Any
+    r: Any
+    F: Any
+    phi_f: Any
+    phi_s: Any
+    _latex_repr_ = R"T^\mathrm{{GLASS}}\left({s}\right)"
+
+    def evaluate(self) -> sp.Expr:
+        s, m0, gamma0, ma, mb, a, r, F, phi_f, phi_s = self.args
+        delta_f, delta_s, q = _kpi_swave_phases(s, m0, gamma0, ma, mb, a, r)
+        phase_f = delta_f + phi_f
+        return (
+            F * sp.sin(phase_f) * sp.exp(sp.I * phase_f)
+            + sp.sin(delta_s)
+            * sp.exp(sp.I * (delta_s + phi_s))
+            * sp.exp(2 * sp.I * phase_f)
+        ) * (sp.sqrt(s) / q)
+
+
+@unevaluated(real=False)
+class FormFactorLASS(sp.Expr):
+    r"""LASS :math:`K\pi` S-wave with a real production form factor (LHCb 2016, Eq. 11).
+
+    .. math::
+
+        f\!\left(\frac{\sqrt{s}}{m_0}\right) \frac{\sqrt{s}}{q}
+        \sin(\delta_S + \delta_F)\, e^{i(\delta_S + \delta_F)},\quad
+        f(x) = \frac{\exp(b_1 x + b_2 x^2 + b_3 x^3)}
+        {\exp(b_1 x_c + b_2 x_c^2 + b_3 x_c^3)},
+
+    with the phases of :class:`GLASS` and :math:`x_c = m_c/m_0`, where :math:`m_c`
+    (``mc``) is the centre of the kinematic range in which :math:`f = 1`.
+    """
+
+    s: Any
+    m0: Any
+    Gamma0: Any
+    ma: Any
+    mb: Any
+    a: Any
+    r: Any
+    b1: Any
+    b2: Any
+    b3: Any
+    mc: Any
+    _latex_repr_ = R"T^\mathrm{{LASS}}\left({s}\right)"
+
+    def evaluate(self) -> sp.Expr:  # ruff: ignore[too-many-locals]
+        s, m0, gamma0, ma, mb, a, r, b1, b2, b3, mc = self.args
+        delta_f, delta_s, q = _kpi_swave_phases(s, m0, gamma0, ma, mb, a, r)
+
+        def poly(x: sp.Expr) -> sp.Expr:
+            return b1 * x + b2 * x**2 + b3 * x**3
+
+        form_factor = sp.exp(poly(sp.sqrt(s) / m0) - poly(mc / m0))
+        phase = delta_s + delta_f
+        return form_factor * sp.sqrt(s) / q * sp.sin(phase) * sp.exp(sp.I * phase)
+
+
+@unevaluated(real=True)
+class CovariantSpinFactor(sp.Expr):
+    r"""Spin factor of :math:`D \to R(\to A B) C` with the :math:`R` projector at :math:`m_R`.
+
+    As :class:`.ZemachSpinFactor`, but with :math:`m_R^2` in place of :math:`s_{AB}` in
+    the projector :math:`-g^{\mu\nu} + p^\mu_{AB} p^\nu_{AB}/m_R^2` (LHCb, PRD 93,
+    052018, Table 3):
+
+    .. math::
+
+        J = 1:&\quad s_{AC} - s_{BC} + \frac{(m_D^2 - m_C^2)(m_B^2 - m_A^2)}{m_R^2} \\
+        J = 2:&\quad \left(s_{BC} - s_{AC}
+            + \frac{(m_D^2 - m_C^2)(m_A^2 - m_B^2)}{m_R^2}\right)^2
+            - \frac{1}{3}\left(s_{AB} - 2(m_D^2 + m_C^2)
+            + \frac{(m_D^2 - m_C^2)^2}{m_R^2}\right)
+            \left(s_{AB} - 2(m_A^2 + m_B^2) + \frac{(m_A^2 - m_B^2)^2}{m_R^2}\right)
+    """
+
+    sAB: Any
+    sBC: Any
+    sAC: Any
+    mA: Any
+    mB: Any
+    mC: Any
+    mD: Any
+    m_r: Any
+    J: int = 1
+    _latex_repr_ = R"\Omega_{{{J}}}\left({sAB}, {sBC}, {sAC}\right)"
+
+    def evaluate(self) -> sp.Expr:
+        s_ab, s_bc, s_ac, ma, mb, mc, md, mr, j = self.args
+        m2 = mr**2
+        if j == 1:
+            return s_ac - s_bc + (md**2 - mc**2) * (mb**2 - ma**2) / m2
+        if j == 2:  # ruff: ignore[magic-value-comparison]
+            return (s_bc - s_ac + (md**2 - mc**2) * (ma**2 - mb**2) / m2) ** 2 - (
+                sp.Rational(1, 3)
+                * (s_ab - 2 * (md**2 + mc**2) + (md**2 - mc**2) ** 2 / m2)
+                * (s_ab - 2 * (ma**2 + mb**2) + (ma**2 - mb**2) ** 2 / m2)
+            )
+        msg = f"Spin factor for J = {j} is not implemented"
+        raise NotImplementedError(msg)
 
 
 @unevaluated(real=False)

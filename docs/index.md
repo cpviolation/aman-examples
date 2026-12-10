@@ -15,6 +15,7 @@ mixing
 mixing-cpv
 acceptance
 d02kskk
+d02kskpi
 d02kkpipi
 d02k3pi
 d024pi
